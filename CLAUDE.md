@@ -14,13 +14,18 @@ RCS_ASCII/
 ├── RCS_2_0/                       # Version 2.0 - ControlP5 + image-based buttons
 │   ├── RCS_2_0.pde
 │   └── data/                      # Button image assets (.png, .psd)
-├── RCS_2_1/                       # Version 2.1 - LATEST, full-featured controller
-│   ├── RCS_2_1.pde               # ** Primary source file (830 lines) **
+├── RCS_2_1/                       # Version 2.1 - Full-featured Processing controller
+│   ├── RCS_2_1.pde               # Processing source file (830 lines)
 │   ├── data/                      # GUI image assets
 │   ├── application.linux32/       # Precompiled Linux 32-bit distribution
 │   ├── application.linux64/       # Precompiled Linux 64-bit distribution
 │   ├── application.macosx/        # Precompiled macOS distribution (.app)
 │   └── application.windows32/     # Precompiled Windows 32-bit distribution
+├── RCS_Web/                       # ** Web version — ESP32 WiFi bridge **
+│   ├── esp32_firmware/
+│   │   └── esp32_firmware.ino     # ESP32 Arduino firmware (WiFi + WebSocket + Serial)
+│   └── web/
+│       └── index.html             # Standalone web UI for development/testing
 ├── data/                          # Root-level image assets
 └── CLAUDE.md                      # This file
 ```
@@ -31,7 +36,8 @@ RCS_ASCII/
 |---------|------|-------------|
 | 1.0 | `RCS_1.0.pde` | Basic controller with 6 hand-drawn rectangle buttons (STOP, PLAY, RECORD, FWD, RWD, EDIT). Uses manual `mousePressed()` hit detection. |
 | 2.0 | `RCS_2_0/RCS_2_0.pde` | Introduces ControlP5 library with image-based buttons. Simpler UI. |
-| 2.1 | `RCS_2_1/RCS_2_1.pde` | **Current/latest version.** Full-featured controller with radio buttons, sliders, toggles, 8-channel support, EQ settings, wind/vari speed, keyboard shortcuts, and console output. |
+| 2.1 | `RCS_2_1/RCS_2_1.pde` | Full-featured Processing controller with radio buttons, sliders, toggles, 8-channel support, EQ settings, wind/vari speed, keyboard shortcuts, and console output. |
+| Web | `RCS_Web/` | **ESP32 WiFi version.** Web-based UI served by ESP32, communicates via WebSocket, bridges WiFi to serial UART for the Studer A820. Works on any device with a browser. |
 
 ## Technology Stack
 
@@ -153,3 +159,90 @@ Processing can export to Linux, macOS, and Windows from the IDE. Pre-built distr
 8. **Czech language in comments.** Some variable names and comments are in Czech: "posun" (movement), "rychlost" (speed), "zloc" (zero locator), "konzole" (console).
 9. **The `data/` directories** contain PNG image assets used by ControlP5 for button skins and must remain alongside the .pde files.
 10. **Font "Andale Mono"** is used throughout — this is a system font that may not be available on all machines.
+
+---
+
+## RCS_Web — ESP32 WiFi Version
+
+### Architecture
+
+```
+[Browser] <--WiFi/WebSocket--> [ESP32] <--UART 9600 baud--> [Studer A820MCH]
+```
+
+The ESP32 acts as a bridge between a web browser and the Studer's serial interface:
+
+1. **ESP32** creates a WiFi access point (or joins an existing network)
+2. **ESP32** serves a single-page web UI on port 80
+3. **Browser** connects via WebSocket on port 81
+4. **User** clicks buttons in the web UI
+5. **ESP32** receives WebSocket messages and writes ASCII commands to UART2
+6. **Studer** serial responses are forwarded back to all connected browsers
+
+### Hardware Wiring
+
+| ESP32 Pin | Connection |
+|-----------|------------|
+| GPIO 17 (TX2) | Studer A820 Serial RX |
+| GPIO 16 (RX2) | Studer A820 Serial TX |
+| GND | Studer A820 GND |
+
+### WebSocket Protocol
+
+**Browser -> ESP32:**
+
+| Message | Description |
+|---------|-------------|
+| `CMD:STP` | Send 3-char command + CR to serial (STP, PLY, REC, RWD, FWD, EDI, etc.) |
+| `CMD:TM?` | Send query command (TM?, EQ?, NS?, VS?) |
+| `SPD:1024` | Wind speed slider value (0-24575) |
+| `VSP:1024` | Vari speed slider value (0-24575) |
+
+**ESP32 -> Browser:**
+
+| Message | Description |
+|---------|-------------|
+| `RX:data` | Serial data received from Studer |
+| `LOG:message` | Status/info messages |
+
+### ESP32 Firmware Setup
+
+**Prerequisites:**
+- Arduino IDE with ESP32 board support (or PlatformIO)
+- **WebSockets** library by Markus Sattler (install via Library Manager)
+
+**Steps:**
+1. Open `RCS_Web/esp32_firmware/esp32_firmware.ino` in Arduino IDE
+2. Install board: Tools > Board > Boards Manager > search "esp32" > install
+3. Install library: Sketch > Include Library > Manage Libraries > search "WebSockets" by Markus Sattler
+4. Configure WiFi mode at top of file (`USE_AP`, SSID, password)
+5. Select board: Tools > Board > ESP32 Dev Module
+6. Upload to ESP32
+
+**WiFi Modes:**
+- **AP mode** (default): ESP32 creates network "Studer_A820" (password: "studer820"). Connect your phone/laptop to this network, then open `http://192.168.4.1`
+- **STA mode**: Set `USE_AP` to `false` and enter your network credentials. ESP32 joins your network and prints its IP to Serial Monitor.
+
+### Standalone Web UI
+
+`RCS_Web/web/index.html` is a standalone copy of the web interface for development:
+- Open directly in a browser (no server needed)
+- Enter the ESP32 IP address and click Connect
+- Or use URL parameter: `index.html?ip=192.168.4.1`
+- When served by the ESP32, the IP input bar hides automatically
+
+### Web UI Features
+
+All features from the Processing v2.1 app are replicated:
+- Transport controls (RWD, FWD, STOP, PLAY, REC, EDIT) with radio-button behavior
+- Speed selection (3.75, 7.5, 15, 30 IPS)
+- EQ norm selection (CCIR, NAB)
+- Utility buttons (Zero Locator, Reset Timer, Reverse Play)
+- Wind speed and vari speed sliders (0-24575)
+- 8-channel RD/SF selectors
+- 8-channel Input/Sync/Repro mode switches
+- Status queries (Timecode, EQ Norm, Nominal Speed, Vari Speed)
+- Console with timestamped log
+- Keyboard shortcuts (same as Processing version)
+- Connection status indicator with auto-reconnect
+- Responsive design — works on desktop, tablet, and phone
